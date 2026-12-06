@@ -1,0 +1,17 @@
+##" Public entry point for Spotify track analytics and held-out popularity model comparisons.
+## dataset { title="Spotify Music Analytics" }
+##! experimental.givens
+
+import {spotify_tracks, GENRE, ARTIST, POPULARITY, genre_suggest, artist_suggest} from 'spotify.malloy'
+import {popularity_test_predictions, popularity_model_comparison, popularity_split_audit, popularity_model_comparison_by_genre} from 'popularity_models.malloy' export {
+  spotify_tracks,
+  popularity_test_predictions,
+  popularity_model_comparison,
+  popularity_split_audit,
+  popularity_model_comparison_by_genre,
+  GENRE,
+  ARTIST,
+  POPULARITY,
+  genre_suggest,
+  artist_suggest
+}

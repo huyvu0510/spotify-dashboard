@@ -1,0 +1,138 @@
+##! experimental.givens
+
+#" Raw Spotify tracks Parquet table as ingested from CSV (one row per track-genre entry).
+source: spotify_raw is duckdb.table('https://huggingface.co/datasets/huyvu0510/spotify-music-analytics/resolve/main/spotify_tracks.parquet')
+
+#" Spotify tracks catalog with popularity, genre, artist, and audio features across 114 genres.
+#(agent) Grain is one row per (track_id, track_genre) entry (114,000 rows, 89,741 distinct track_ids); 16,641 tracks appear multiple times (up to 9 rows), mostly across multiple genres.
+#(agent) Prefer track_count (distinct track_id) over raw row_count; row-level averages (avg_popularity, avg_danceability, avg_energy, avg_tempo, avg_duration_minutes) weight multi-genre tracks by appearance count.
+#(agent) Use pct_explicit for the share of distinct tracks marked explicit; use popularity_category for 0-100 popularity tiers.
+source: spotify_tracks is spotify_raw extend {
+  except: column00
+
+  dimension:
+    #" Track duration converted from milliseconds to minutes.
+    # number="0.00"
+    duration_minutes is duration_ms / 60000.0
+    #" Popularity tier bucketed from Spotify's 0-100 popularity score using pick.
+    popularity_category is
+      pick 'Hit (75-100)'     when popularity >= 75
+      pick 'Popular (50-74)'  when popularity >= 50
+      pick 'Moderate (25-49)' when popularity >= 25
+      pick 'Low (1-24)'       when popularity >= 1
+      else 'Unranked (0)'
+    #" Musical modality derived from mode (1 = Major, 0 = Minor).
+    musical_mode is pick 'Major' when mode = 1 pick 'Minor' when mode = 0 else 'Unknown'
+    #" Musical pitch class derived from Spotify's 0-11 key integer.
+    musical_key is
+      pick 'C'     when key = 0
+      pick 'C#/Db' when key = 1
+      pick 'D'     when key = 2
+      pick 'D#/Eb' when key = 3
+      pick 'E'     when key = 4
+      pick 'F'     when key = 5
+      pick 'F#/Gb' when key = 6
+      pick 'G'     when key = 7
+      pick 'G#/Ab' when key = 8
+      pick 'A'     when key = 9
+      pick 'A#/Bb' when key = 10
+      pick 'B'     when key = 11
+      else 'Unknown'
+    #" Tempo bucket in beats per minute (BPM).
+    tempo_band is
+      pick 'Slow (<90 BPM)'        when tempo < 90
+      pick 'Moderate (90-119 BPM)' when tempo < 120
+      pick 'Upbeat (120-149 BPM)'  when tempo < 150
+      else 'Fast (150+ BPM)'
+
+  measure:
+    #" Distinct count of Spotify track IDs (deduplicated across multi-genre appearances).
+    # number="#,##0"
+    track_count is count(track_id)
+    #" Total table row count including duplicate track_id appearances across genres.
+    # number="#,##0"
+    row_count is count()
+    #" Mean Spotify popularity score (0-100) across matching rows.
+    # number="#,##0.0"
+    avg_popularity is popularity.avg()
+    #" Mean danceability score (0.0-1.0) across matching rows.
+    # number="0.000"
+    avg_danceability is danceability.avg()
+    #" Mean energy score (0.0-1.0) across matching rows.
+    # number="0.000"
+    avg_energy is energy.avg()
+    #" Mean track tempo in beats per minute (BPM) across matching rows.
+    # number="#,##0.0"
+    avg_tempo is tempo.avg()
+    #" Mean track duration in minutes across matching rows.
+    # number="0.00"
+    avg_duration_minutes is duration_minutes.avg()
+    #" Share of distinct tracks flagged as explicit.
+    # percent
+    pct_explicit is count(track_id) { where: explicit } / track_count
+
+  #" Top 20 genres ranked by average track popularity.
+  # bar_chart { x=track_genre y=avg_popularity }
+  view: popularity_by_genre is {
+    group_by: track_genre
+    aggregate: avg_popularity, track_count
+    order_by: avg_popularity desc
+    limit: 20
+  }
+
+  #" Top 20 artists ranked by distinct track count and average popularity.
+  # bar_chart { x=artists y=track_count }
+  view: top_artists is {
+    where: artists is not null
+    group_by: artists
+    aggregate: track_count, avg_popularity
+    order_by: track_count desc
+    limit: 20
+  }
+
+  #" Top 20 genres ranked by average danceability.
+  # bar_chart { x=track_genre y=avg_danceability }
+  view: danceability_by_genre is {
+    group_by: track_genre
+    aggregate: avg_danceability, track_count
+    order_by: avg_danceability desc
+    limit: 20
+  }
+
+  #" Top 20 genres ranked by average energy.
+  # bar_chart { x=track_genre y=avg_energy }
+  view: energy_by_genre is {
+    group_by: track_genre
+    aggregate: avg_energy, track_count
+    order_by: avg_energy desc
+    limit: 20
+  }
+}
+
+given:
+  #" Filter tracks by genre using a single-select dropdown.
+  # label="Genre" control=select suggest { query=genre_suggest dimension=track_genre }
+  GENRE :: filter<string> is f''
+  #" Filter tracks by one or more artists using a multi-select menu.
+  # label="Artist" control=multiselect suggest { query=artist_suggest dimension=artists }
+  ARTIST :: filter<string> is f''
+  #" Filter tracks by Spotify popularity score (0 to 100) using a range slider.
+  # label="Popularity" range_min=0 range_max=100
+  POPULARITY :: filter<number> is f'[0 to 100]'
+
+#" Suggestion query populating the Genre dropdown, faceted by artist and popularity filters.
+query: genre_suggest is spotify_tracks -> track_genre + {
+  where: artists ~ $ARTIST, popularity ~ $POPULARITY
+  order_by: track_genre asc
+  limit: 500
+}
+
+#" Suggestion query populating the Artist multi-select menu, faceted by genre and popularity filters.
+query: artist_suggest is spotify_tracks -> {
+  where: artists is not null
+  where: track_genre ~ $GENRE, popularity ~ $POPULARITY
+  group_by: artists
+  aggregate: track_count
+  order_by: track_count desc
+  limit: 500
+}

@@ -1,0 +1,30 @@
+##! experimental.givens
+
+import "../spotify.malloy"
+
+#" Interactive Spotify Music Analytics overview with track KPIs and genre/artist audio feature breakdowns.
+# artifact { title="Spotify Music Analytics" } dashboard { columns=6 }
+query: overview is spotify_tracks -> {
+  where: track_genre ~ $GENRE, artists ~ $ARTIST, popularity ~ $POPULARITY
+  # colspan=2
+  aggregate:
+    # label="Total Unique Tracks"
+    track_count
+    # label="Average Popularity"
+    avg_popularity
+    # label="Average Danceability"
+    avg_danceability
+    # label="Average Energy"
+    avg_energy
+  # colspan=3
+  nest:
+    # break
+    # bar_chart { x=track_genre y=avg_popularity }
+    popularity_by_genre
+    # bar_chart { x=artists y=track_count }
+    top_artists
+    # bar_chart { x=track_genre y=avg_danceability }
+    danceability_by_genre
+    # bar_chart { x=track_genre y=avg_energy }
+    energy_by_genre
+}

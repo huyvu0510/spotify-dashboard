@@ -1,0 +1,165 @@
+##" Overall and genre-average popularity estimates evaluated on a held-out track split.
+##! experimental.givens
+##! experimental.access_modifiers
+
+#(agent) Define prediction error as predicted popularity minus actual popularity; MAE is the mean absolute error, RMSE is the square root of mean squared error, bias is signed mean error, and within_10_pct is the fraction with absolute error no greater than 10.
+#(agent) Split distinct track IDs before fitting: calculate both averages from training rows only and score both models on the same held-out test track-genre rows; keep all appearances of a track in one partition.
+
+#" Test-row predictions from the overall and genre-based training averages, with evaluation helper fields kept internal.
+source: popularity_test_predictions is duckdb.sql("""
+  WITH base AS (
+    SELECT track_id, track_genre, popularity
+    FROM 'https://huggingface.co/datasets/huyvu0510/spotify-music-analytics/resolve/main/spotify_tracks.parquet'
+    WHERE track_id IS NOT NULL
+  ),
+  track_ids AS (
+    SELECT DISTINCT track_id
+    FROM base
+  ),
+  ranked_ids AS (
+    SELECT
+      track_id,
+      ROW_NUMBER() OVER (ORDER BY HASH(track_id), track_id) AS id_rank,
+      COUNT(*) OVER () AS distinct_track_count
+    FROM track_ids
+  ),
+  split_tracks AS (
+    SELECT
+      track_id,
+      CASE
+        WHEN id_rank <= ROUND(distinct_track_count * 0.8) THEN 'train'
+        ELSE 'test'
+      END AS data_split
+    FROM ranked_ids
+  ),
+  split_summary AS (
+    SELECT
+      COUNT(CASE WHEN data_split = 'train' THEN 1 END) AS train_track_ids,
+      COUNT(CASE WHEN data_split = 'test' THEN 1 END) AS test_track_ids
+    FROM split_tracks
+  ),
+  tagged_rows AS (
+    SELECT base.track_id, base.track_genre, base.popularity, split_tracks.data_split
+    FROM base
+    JOIN split_tracks USING (track_id)
+  ),
+  overall_training_average AS (
+    SELECT AVG(popularity) AS predicted_popularity
+    FROM tagged_rows
+    WHERE data_split = 'train' AND popularity IS NOT NULL
+  ),
+  genre_training_averages AS (
+    SELECT track_genre, AVG(popularity) AS predicted_popularity
+    FROM tagged_rows
+    WHERE data_split = 'train'
+      AND popularity IS NOT NULL
+      AND track_genre IS NOT NULL
+    GROUP BY track_genre
+  ),
+  test_rows AS (
+    SELECT tagged_rows.track_id, tagged_rows.track_genre, tagged_rows.popularity
+    FROM tagged_rows
+    WHERE tagged_rows.data_split = 'test'
+      AND tagged_rows.track_genre IS NOT NULL
+      AND tagged_rows.popularity IS NOT NULL
+  ),
+  model_predictions AS (
+    SELECT
+      'Overall average' AS model_name,
+      test_rows.track_id,
+      test_rows.track_genre,
+      test_rows.popularity AS actual_popularity,
+      overall_training_average.predicted_popularity,
+      split_summary.train_track_ids,
+      split_summary.test_track_ids
+    FROM test_rows
+    CROSS JOIN overall_training_average
+    CROSS JOIN split_summary
+
+    UNION ALL
+
+    SELECT
+      'Genre-based average' AS model_name,
+      test_rows.track_id,
+      test_rows.track_genre,
+      test_rows.popularity AS actual_popularity,
+      COALESCE(genre_training_averages.predicted_popularity,
+               overall_training_average.predicted_popularity) AS predicted_popularity,
+      split_summary.train_track_ids,
+      split_summary.test_track_ids
+    FROM test_rows
+    CROSS JOIN overall_training_average
+    CROSS JOIN split_summary
+    LEFT JOIN genre_training_averages USING (track_genre)
+  )
+  SELECT
+    model_name,
+    track_id,
+    track_genre,
+    actual_popularity,
+    predicted_popularity,
+    train_track_ids,
+    test_track_ids
+  FROM model_predictions
+""") extend {
+  dimension:
+    prediction_error is predicted_popularity - actual_popularity
+    absolute_error is abs(prediction_error)
+    squared_error is prediction_error * prediction_error
+
+  measure:
+    #" Number of test track-genre rows evaluated for this model.
+    # number="#,##0"
+    test_count is count()
+    #" Mean absolute error: mean(abs(prediction - actual)) on test rows.
+    # number="0.00"
+    mae is absolute_error.avg()
+    #" Root mean squared error: sqrt(mean((prediction - actual)^2)) on test rows.
+    # number="0.00"
+    rmse is sqrt(squared_error.avg())
+    #" Signed bias: mean(prediction - actual); positive values are overprediction.
+    # number="0.00"
+    bias is prediction_error.avg()
+    #" Fraction of test predictions with absolute error at most 10 popularity points.
+    # percent
+    within_10_pct is
+      count() { where: absolute_error <= 10 }
+      / nullif(count(), 0)
+    #" Number of distinct track IDs assigned to training.
+    train_track_id_count is train_track_ids.max()
+    #" Number of distinct track IDs assigned to testing.
+    test_track_id_count is test_track_ids.max()
+    #" Number of distinct test track IDs represented for this model.
+    test_unique_track_count is count(track_id)
+} include {
+  public:
+    #" Name of the popularity estimation strategy.
+    model_name,
+    #" Genre used to group test predictions and compare model performance.
+    track_genre,
+    test_count, mae, rmse, bias, within_10_pct,
+    train_track_id_count, test_track_id_count, test_unique_track_count
+  internal: track_id, actual_popularity, predicted_popularity,
+    train_track_ids, test_track_ids, prediction_error, absolute_error, squared_error
+}
+
+#" Held-out performance comparison; each row is one test track-genre/model prediction.
+query: popularity_model_comparison is popularity_test_predictions -> {
+  group_by: model_name
+  aggregate: test_count, mae, rmse, bias, within_10_pct
+  order_by: model_name asc
+}
+
+#" Split validation; track ID counts are repeated only to surface the exact assignment totals.
+query: popularity_split_audit is popularity_test_predictions -> {
+  group_by: model_name
+  aggregate: train_track_id_count, test_track_id_count, test_unique_track_count, test_count
+  order_by: model_name asc
+}
+
+#" Held-out performance comparison grouped by genre and model.
+query: popularity_model_comparison_by_genre is popularity_test_predictions -> {
+  group_by: track_genre, model_name
+  aggregate: test_count, mae, rmse, bias, within_10_pct
+  order_by: track_genre asc, model_name asc
+}
