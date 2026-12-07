@@ -15,6 +15,29 @@ I chose Option B to access the Parquet file through a public Hugging Face URL.
 
 The dashboard includes four KPIs and four interactive charts
 
+## Model Evaluation Dashboard
+The model evaluation dashboard compares the overall-average baseline with the
+genre-based popularity estimate using the existing held-out MAE, RMSE, bias,
+and within-10-point measures. It includes a genre selector, a per-genre test
+sample-size range, and charts for the 20 highest-sample genres whose tooltips
+show both model sample counts and the Model B minus Model A difference.
+
+## MAE by Genre Dashboard Versions
+
+The MAE-by-genre comparison is available in three implementations:
+
+- [Vega-Lite](dashboards/eval_vega.malloy) with its [dashboard component](dashboards/eval_vega.jsx)
+- [React](dashboards/eval_react.malloy) with its [dashboard component](dashboards/eval_react.jsx)
+- [Plotly](dashboards/eval_plotly.malloy) with its [dashboard component](dashboards/eval_plotly.jsx)
+
+All three use the existing held-out MAE and test-count measures, with the same
+Genre and Test rows filters. Defaults include all genres and test-row counts
+from 0 to 5,000, so results appear immediately. Each shows the same 20
+highest-sample genres, ordered by mean MAE descending with genre name as a
+tie-breaker. Model A is gray and Model B is green; tooltips show both MAEs,
+the Model B minus Model A difference, and both sample counts. React is the
+selected final design.
+
 ## Challenges
 The AI initially used a local file path that failed after bundling. I identified the error during browser testing and solved it by using a public Hugging Face URL
 

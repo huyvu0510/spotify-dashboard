@@ -1,0 +1,22 @@
+##! experimental.givens
+
+import {GENRE, MIN_TEST_ROWS, evaluation_genre_suggest} from "./model_evaluation.malloy"
+import {popularity_test_predictions} from "../popularity_models.malloy"
+
+#" Plotly comparison of the existing held-out MAE results by genre.
+# artifact { title="Compare absolute error by genre (Plotly)" } dashboard { columns=6 }
+query: eval_plotly is popularity_test_predictions -> {
+  where: track_genre ~ $GENRE
+  group_by: track_genre
+  aggregate:
+    model_a_mae is mae { where: model_name = 'Overall average' }
+    model_b_mae is mae { where: model_name = 'Genre-based average' }
+    mae_b_minus_a is
+      mae { where: model_name = 'Genre-based average' } -
+      mae { where: model_name = 'Overall average' }
+    model_a_test_count is test_count { where: model_name = 'Overall average' }
+    model_b_test_count is test_count { where: model_name = 'Genre-based average' }
+  having: model_a_test_count ~ $MIN_TEST_ROWS
+  order_by: model_a_test_count desc, track_genre asc
+  limit: 20
+}

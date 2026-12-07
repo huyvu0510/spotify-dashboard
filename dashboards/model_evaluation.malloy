@@ -1,0 +1,78 @@
+##! experimental.givens
+
+import "../popularity_models.malloy"
+
+given:
+  #" Limit the evaluation to selected genres.
+  # label="Genre" control=multiselect suggest { query=evaluation_genre_suggest dimension=track_genre }
+  GENRE :: filter<string> is f''
+  #" Keep chart genres whose Model A held-out sample count falls in this range.
+  # label="Test rows per genre" range_min=0 range_max=5000
+  MIN_TEST_ROWS :: filter<number> is f'[0 to 5000]'
+
+query: model_evaluation_kpis is popularity_test_predictions -> {
+  where: track_genre ~ $GENRE
+  aggregate:
+    model_a_mae is mae { where: model_name = 'Overall average' }
+    model_b_mae is mae { where: model_name = 'Genre-based average' }
+    mae_b_minus_a is
+      mae { where: model_name = 'Genre-based average' } -
+      mae { where: model_name = 'Overall average' }
+    model_a_rmse is rmse { where: model_name = 'Overall average' }
+    model_b_rmse is rmse { where: model_name = 'Genre-based average' }
+    rmse_b_minus_a is
+      rmse { where: model_name = 'Genre-based average' } -
+      rmse { where: model_name = 'Overall average' }
+    model_a_bias is bias { where: model_name = 'Overall average' }
+    model_b_bias is bias { where: model_name = 'Genre-based average' }
+    bias_b_minus_a is
+      bias { where: model_name = 'Genre-based average' } -
+      bias { where: model_name = 'Overall average' }
+    model_a_within_10 is within_10_pct { where: model_name = 'Overall average' }
+    model_b_within_10 is within_10_pct { where: model_name = 'Genre-based average' }
+    within_10_b_minus_a is
+      within_10_pct { where: model_name = 'Genre-based average' } -
+      within_10_pct { where: model_name = 'Overall average' }
+    model_a_test_count is test_count { where: model_name = 'Overall average' }
+    model_b_test_count is test_count { where: model_name = 'Genre-based average' }
+}
+
+#" Compare held-out model performance by genre with sample-size filtering and B-minus-A differences.
+# artifact { title="Choose a popularity model by genre" } dashboard { columns=6 }
+query: model_evaluation_by_genre is popularity_test_predictions -> {
+  where: track_genre ~ $GENRE
+  group_by: track_genre
+  aggregate:
+    model_a_mae is mae { where: model_name = 'Overall average' }
+    model_b_mae is mae { where: model_name = 'Genre-based average' }
+    mae_b_minus_a is
+      mae { where: model_name = 'Genre-based average' } -
+      mae { where: model_name = 'Overall average' }
+    model_a_rmse is rmse { where: model_name = 'Overall average' }
+    model_b_rmse is rmse { where: model_name = 'Genre-based average' }
+    rmse_b_minus_a is
+      rmse { where: model_name = 'Genre-based average' } -
+      rmse { where: model_name = 'Overall average' }
+    model_a_bias is bias { where: model_name = 'Overall average' }
+    model_b_bias is bias { where: model_name = 'Genre-based average' }
+    bias_b_minus_a is
+      bias { where: model_name = 'Genre-based average' } -
+      bias { where: model_name = 'Overall average' }
+    model_a_within_10 is within_10_pct { where: model_name = 'Overall average' }
+    model_b_within_10 is within_10_pct { where: model_name = 'Genre-based average' }
+    within_10_b_minus_a is
+      within_10_pct { where: model_name = 'Genre-based average' } -
+      within_10_pct { where: model_name = 'Overall average' }
+    model_a_test_count is test_count { where: model_name = 'Overall average' }
+    model_b_test_count is test_count { where: model_name = 'Genre-based average' }
+  having: model_a_test_count ~ $MIN_TEST_ROWS
+  order_by: model_a_test_count desc
+  limit: 20
+}
+
+#" Suggestion values for the genre control, using one model's rows to avoid duplicates.
+query: evaluation_genre_suggest is popularity_test_predictions -> track_genre + {
+  where: model_name = 'Overall average'
+  order_by: track_genre asc
+  limit: 500
+}
